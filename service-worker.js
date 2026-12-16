@@ -1,5 +1,5 @@
 // 更新したらバージョンを上げると古いキャッシュが破棄されます
-const CACHE = 'kakeibo-v5';
+const CACHE = 'kakeibo-v6';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.json',
   './apple-touch-icon.png', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 

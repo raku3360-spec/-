@@ -3,7 +3,7 @@
 const KEY = 'kakeibo.v1';
 const DAILY = '日常支出';
 const CATS = ['ガジェット', '服・ファッション', '趣味・エンタメ', '生活用品', 'その他'];
-const TYPES = [['income', '収入'], ['expense', '支出'], ['wish', '欲しいもの'], ['saving', '我慢貯金'], ['tip', 'Tips']];
+const TYPES = [['income', '収入'], ['expense', '支出'], ['wish', '欲しいもの'], ['saving', '我慢貯金'], ['prepay', '先払い'], ['tip', 'Tips']];
 const COLORS = ['#4D6B51', '#7C9A7E', '#A9BFA6', '#C9B79C', '#9AA7B0', '#D3C8B8', '#B5675B'];
 const TITLES = { input: '入力', book: '家計簿', wish: 'ほしい物リスト', tips: 'Tips' };
 
@@ -14,7 +14,7 @@ function load() {
   return norm({});
 }
 function norm(d) {
-  return { tx: d.tx || [], wishes: d.wishes || [], tips: d.tips || [], opt: Object.assign({ wishMonth: '' }, d.opt) };
+  return { tx: d.tx || [], wishes: d.wishes || [], tips: d.tips || [], cats: d.cats && d.cats.length ? d.cats : [...CATS], opt: Object.assign({ wishMonth: '' }, d.opt) };
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('保存できませんでした'); } }
 
@@ -29,45 +29,144 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
 const addMonth = (m, n) => { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 1 + n, 1); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}`; };
 const mLabel = m => `${+m.slice(5)}月`;
+const fld = (id, label, val, extra = '') => `<label>${label}</label><input id="${id}" value="${esc(val)}" ${extra}>`;
 let tt;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 1800); }
 
-/* ---------- 集計（所持金の計算基準はここだけ） ---------- */
-// 所持金 = 収入合計 − 支出合計（我慢貯金は別枠で記録するだけで、所持金には加算しない）
+/* ---------- 集計 ---------- */
+// 所持金 = 収入合計 − 支出合計（先払いは支出として扱う／我慢貯金は所持金に加算しない）
 const total = type => sum(S.tx.filter(t => t.type === type), t => t.amount);
 const balance = () => total('income') - total('expense');
+const paid = w => sum(S.tx.filter(t => t.wishId === w.id && t.prepay), t => t.amount);   // 先払い済みの額
+const remain = w => Math.max(0, w.amount - paid(w));                                      // 残りの額
 
 /* ---------- ナビゲーション ---------- */
 let page = 'input';
 function show(n) {
-  page = n;
+  page = n; closeSheet();
   document.querySelectorAll('.page').forEach(e => e.classList.toggle('on', e.id === 'p-' + n));
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.p === n));
   $('#title').textContent = TITLES[n];
-  scrollTo(0, 0);
-  render();
+  scrollTo(0, 0); render();
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => show(b.dataset.p));
 function render() { ({ input: rInput, book: rBook, wish: rWish, tips: rTips })[page](); }
+
+/* ---------- カテゴリ選択（Notion風：その場で追加） ---------- */
+function catHTML(id, val, daily) {
+  const list = daily ? [DAILY, ...S.cats] : S.cats;
+  return `<div class="chips cat" id="${id}" data-v="${esc(val)}" data-daily="${daily ? 1 : ''}">${list.map(c => `<button type="button" class="chip${c === val ? ' on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}<button type="button" class="chip add" data-add>＋ 追加</button></div>`;
+}
+function wireCat(root) {
+  root.querySelectorAll('.cat').forEach(box => {
+    box.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (!b.hasAttribute('data-add')) {
+        box.dataset.v = b.dataset.c;
+        box.querySelectorAll('[data-c]').forEach(x => x.classList.toggle('on', x === b));
+        return;
+      }
+      const i = document.createElement('input');
+      i.className = 'newcat'; i.placeholder = 'カテゴリ名'; i.maxLength = 20;
+      b.replaceWith(i); i.focus();
+      const id = box.id, dl = box.dataset.daily, v0 = box.dataset.v;
+      const done = () => {
+        i.onblur = null;
+        const n = i.value.trim(), ok = n && n !== DAILY;
+        if (ok && !S.cats.includes(n)) { S.cats.push(n); save(); }
+        box.outerHTML = catHTML(id, ok ? n : v0, dl);
+        wireCat(root);
+      };
+      i.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); done(); } };
+      i.onblur = done;
+    };
+  });
+}
+
+/* ---------- 編集シート ---------- */
+function closeSheet() { const o = $('#ov'); if (o) o.remove(); }
+function sheet(title, body, onSave) {
+  closeSheet();
+  const o = document.createElement('div'); o.className = 'ov'; o.id = 'ov';
+  o.innerHTML = `<div class="sheet" role="dialog" aria-label="${esc(title)}"><div class="row"><strong>${esc(title)}</strong><button class="sm" id="s-x">閉じる</button></div>${body}<button class="btn" id="s-ok">保存</button></div>`;
+  document.body.appendChild(o);
+  o.onclick = e => { if (e.target === o) closeSheet(); };
+  $('#s-x').onclick = closeSheet;
+  wireCat(o);
+  $('#s-ok').onclick = () => { if (onSave(o) !== false) closeSheet(); };
+}
+const val = (o, id) => o.querySelector(id).value.trim();
+const num = (o, id) => Math.round(Number(val(o, id)));
+
+function editTx(id) {
+  const t = S.tx.find(x => x.id === id); if (!t) return;
+  sheet('履歴を編集', fld('e-title', 'タイトル', t.title, 'maxlength="60"') + fld('e-amount', '金額（円）', t.amount, 'type="number" inputmode="numeric" min="1"') + fld('e-date', '日付', t.date, 'type="date"') + (t.type === 'expense' ? `<label>カテゴリ</label>${catHTML('e-cat', t.category || DAILY, true)}` : ''), o => {
+    if (!val(o, '#e-title')) { toast('タイトルを入力してください'); return false; }
+    if (!(num(o, '#e-amount') > 0)) { toast('金額を入力してください'); return false; }
+    t.title = val(o, '#e-title'); t.amount = num(o, '#e-amount'); t.date = val(o, '#e-date') || t.date;
+    if (t.type === 'expense') t.category = o.querySelector('#e-cat').dataset.v;
+    save(); render(); toast('更新しました');
+  });
+}
+function editWish(id) {
+  const w = S.wishes.find(x => x.id === id); if (!w) return;
+  sheet('ほしい物を編集', fld('e-title', 'タイトル', w.title, 'maxlength="60"') + fld('e-amount', '金額（円）', w.amount, 'type="number" inputmode="numeric" min="1"') + fld('e-month', '購入したい月', w.month, 'type="month"') + `<label>カテゴリ</label>${catHTML('e-cat', w.category, false)}`, o => {
+    if (!val(o, '#e-title')) { toast('タイトルを入力してください'); return false; }
+    if (!(num(o, '#e-amount') > 0)) { toast('金額を入力してください'); return false; }
+    w.title = val(o, '#e-title'); w.amount = num(o, '#e-amount'); w.month = val(o, '#e-month') || w.month; w.category = o.querySelector('#e-cat').dataset.v;
+    save(); render(); toast('更新しました');
+  });
+}
+function editTip(id) {
+  const t = S.tips.find(x => x.id === id); if (!t) return;
+  sheet('Tipsを編集', `<label>メモ</label><textarea id="e-text" maxlength="500">${esc(t.text)}</textarea>`, o => {
+    if (!val(o, '#e-text')) { toast('メモを入力してください'); return false; }
+    t.text = val(o, '#e-text'); save(); render(); toast('更新しました');
+  });
+}
+
+/* ---------- 先払い ---------- */
+function doPrepay(w, amount, date) {
+  if (!(amount > 0)) { toast('金額を入力してください'); return false; }
+  if (amount > remain(w)) { toast(`残りは${yen(remain(w))}です`); return false; }
+  S.tx.push({ id: uid(), type: 'expense', prepay: true, title: w.title + '（先払い）', amount, date, category: w.category, wishId: w.id });
+  save(); toast('先払いしました'); return true;
+}
+function prepaySheet(id) {
+  const w = S.wishes.find(x => x.id === id); if (!w) return;
+  sheet('先払い：' + w.title, `<div class="label">残り ${yen(remain(w))}</div>` + fld('e-amount', '先払いする金額（円）', remain(w), 'type="number" inputmode="numeric" min="1"') + fld('e-date', '日付', today(), 'type="date"'),
+    o => { if (!doPrepay(w, num(o, '#e-amount'), val(o, '#e-date') || today())) return false; render(); });
+}
 
 /* ---------- 1. 入力 ---------- */
 let type = 'expense';
 function rInput() {
   const todo = S.wishes.filter(w => w.status === 'todo');
-  const wsel = () => `<label>ほしい物リストから選択</label><select id="f-wish"><option value="">${type === 'expense' ? '選択しない（日常支出）' : '選択しない'}</option>${todo.map(w => `<option value="${w.id}">${esc(w.title)}（${yen(w.amount)}）</option>`).join('')}</select>`;
-  const title = `<label>タイトル</label><input id="f-title" maxlength="60" placeholder="例：${{ income: '給料', expense: 'ランチ', wish: 'ワイヤレスイヤホン', saving: 'コンビニをやめた' }[type]}">`;
-  const amount = `<label>金額（円）</label><input id="f-amount" type="number" inputmode="numeric" min="1" placeholder="0">`;
-  const date = `<label>日付</label><input id="f-date" type="date" value="${today()}">`;
+  const opts = todo.map(w => `<option value="${w.id}">${esc(w.title)}（${paid(w) ? '残り' + yen(remain(w)) : yen(w.amount)}）</option>`).join('');
+  const wsel = req => `<label>ほしい物リストから選択</label><select id="f-wish"><option value="">${req ? '選んでください' : '選択しない'}</option>${opts}</select>`;
+  const ph = { income: '給料', expense: 'ランチ', wish: 'ワイヤレスイヤホン', saving: 'コンビニをやめた' }[type];
+  const title = fld('f-title', 'タイトル', '', `maxlength="60" placeholder="例：${ph}"`);
+  const amount = fld('f-amount', '金額（円）', '', 'type="number" inputmode="numeric" min="1" placeholder="0"');
+  const date = fld('f-date', '日付', today(), 'type="date"');
   let f = '';
   if (type === 'income') f = title + amount + date;
-  if (type === 'expense' || type === 'saving') f = wsel() + title + amount + date;
-  if (type === 'wish') f = title + amount + `<label>購入したい月</label><input id="f-month" type="month" value="${addMonth(ym(today()), 1)}"><label>カテゴリ</label><select id="f-cat">${CATS.map(c => `<option>${c}</option>`).join('')}</select>`;
+  if (type === 'expense') f = wsel(false) + title + amount + `<div id="f-catwrap"><label>カテゴリ</label>${catHTML('f-cat', DAILY, true)}</div>` + date;
+  if (type === 'saving') f = wsel(false) + title + amount + date;
+  if (type === 'wish') f = title + amount + fld('f-month', '購入したい月', addMonth(ym(today()), 1), 'type="month"') + `<label>カテゴリ</label>${catHTML('f-cat', S.cats[0] || '', false)}`;
+  if (type === 'prepay') f = todo.length ? `<div class="label">ほしい物のうち、先に払ったことにする分を記録します。支出として扱われ、購入時は残りだけが記録されます。</div>` + wsel(true) + amount + date : '<div class="empty">先払いできるほしい物がありません。<br>先に「欲しいもの」を追加してください。</div>';
   if (type === 'tip') f = `<label>メモ</label><textarea id="f-text" maxlength="500" placeholder="お金の使い方や節約の工夫など"></textarea>`;
-  $('#p-input').innerHTML = `<div class="chips" role="tablist">${TYPES.map(([k, l]) => `<button class="chip${k === type ? ' on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>${f}<button class="btn" id="f-save">${type === 'tip' ? 'Tipsを保存' : '記録する'}</button>`;
-  document.querySelectorAll('.chip').forEach(c => c.onclick = () => { type = c.dataset.t; rInput(); });
-  $('#f-save').onclick = submit;
+  $('#p-input').innerHTML = `<div class="chips" role="tablist">${TYPES.map(([k, l]) => `<button class="chip${k === type ? ' on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>${f}${type === 'prepay' && !todo.length ? '' : `<button class="btn" id="f-save">${type === 'tip' ? 'Tipsを保存' : '記録する'}</button>`}`;
+  document.querySelectorAll('.chip[data-t]').forEach(c => c.onclick = () => { type = c.dataset.t; rInput(); });
+  wireCat($('#p-input'));
+  const sv = $('#f-save'); if (sv) sv.onclick = submit;
   const ws = $('#f-wish');
-  if (ws) ws.onchange = () => { const w = S.wishes.find(x => x.id === ws.value); if (w) { $('#f-title').value = w.title; $('#f-amount').value = w.amount; } };
+  if (ws) ws.onchange = () => {
+    const w = S.wishes.find(x => x.id === ws.value);
+    const cw = $('#f-catwrap'); if (cw) cw.style.display = w ? 'none' : '';
+    if (!w) return;
+    const t = $('#f-title'); if (t) t.value = w.title;
+    $('#f-amount').value = type === 'saving' ? w.amount : remain(w);
+  };
 }
 function submit() {
   const v = id => { const e = $(id); return e ? e.value.trim() : ''; };
@@ -76,18 +175,27 @@ function submit() {
     S.tips.unshift({ id: uid(), text: v('#f-text'), date: today() });
     save(); toast('Tipsを保存しました'); return rInput();
   }
-  const title = v('#f-title'), amount = Math.round(Number(v('#f-amount')));
+  const amount = Math.round(Number(v('#f-amount'))), w = S.wishes.find(x => x.id === v('#f-wish'));
+  if (type === 'prepay') {
+    if (!w) return toast('ほしい物を選んでください');
+    if (doPrepay(w, amount, v('#f-date') || today())) rInput(); return;
+  }
+  const title = v('#f-title');
   if (!title) return toast('タイトルを入力してください');
   if (!(amount > 0)) return toast('金額を入力してください');
   if (type === 'wish') {
-    S.wishes.push({ id: uid(), title, amount, month: v('#f-month') || ym(today()), category: v('#f-cat'), status: 'todo' });
+    S.wishes.push({ id: uid(), title, amount, month: v('#f-month') || ym(today()), category: $('#f-cat').dataset.v, status: 'todo' });
     save(); toast('ほしい物に追加しました'); return rInput();
   }
-  const date = v('#f-date') || today();
-  const w = S.wishes.find(x => x.id === v('#f-wish'));
-  const tx = { id: uid(), type, title, amount, date };
-  if (type === 'expense') tx.category = w ? w.category : DAILY;
-  if (w) { tx.wishId = w.id; w.status = type === 'expense' ? 'bought' : 'resisted'; }
+  const tx = { id: uid(), type, title, amount, date: v('#f-date') || today() };
+  if (type === 'expense') tx.category = w ? w.category : $('#f-cat').dataset.v;
+  if (w) {
+    if (type === 'saving' && paid(w) > 0) {
+      if (!confirm(`先払い済みの${yen(paid(w))}は取り消されます。よろしいですか？`)) return;
+      S.tx = S.tx.filter(t => !(t.wishId === w.id && t.prepay));
+    }
+    tx.wishId = w.id; w.status = type === 'expense' ? 'bought' : 'resisted';
+  }
   S.tx.push(tx);
   save(); toast({ income: '収入を記録しました', expense: '支出を記録しました', saving: '我慢、えらい！' }[type]); rInput();
 }
@@ -106,8 +214,11 @@ function rBook() {
     <div class="hint">グラフをタップで${mode === 'bar' ? 'カテゴリ別' : '月の収支'}に切り替え</div></div>
   <h2>履歴</h2>
   <div class="card">${sorted.length ? sorted.map(t => `<div class="item"><div><div class="t">${esc(t.title)}</div><div class="s">${t.date}${t.category ? '・' + esc(t.category) : ''}${t.type === 'saving' ? '・我慢貯金' : ''}</div></div>
-    <div style="text-align:right"><div class="amt ${t.type === 'income' ? 'inc' : t.type === 'saving' ? 'sav' : ''}">${t.type === 'expense' ? '−' : '＋'}${yen(t.amount)}</div><button class="sm del" data-d="${t.id}" style="margin-top:4px">削除</button></div></div>`).join('') : '<div class="empty">まだ記録がありません。<br>「入力」から追加できます。</div>'}</div>
-  <h2>設定・バックアップ</h2>
+    <div style="text-align:right"><div class="amt ${t.type === 'income' ? 'inc' : t.type === 'saving' ? 'sav' : ''}">${t.type === 'expense' ? '−' : '＋'}${yen(t.amount)}</div><div class="acts" style="justify-content:flex-end;margin-top:4px"><button class="sm" data-e="${t.id}">編集</button><button class="sm del" data-d="${t.id}">削除</button></div></div></div>`).join('') : '<div class="empty">まだ記録がありません。<br>「入力」から追加できます。</div>'}</div>
+  <h2>カテゴリ</h2>
+  <div class="card">${S.cats.map(c => `<div class="item" style="align-items:center"><span class="t">${esc(c)}</span><span class="acts" style="margin:0"><button class="sm" data-cr="${esc(c)}">名前変更</button><button class="sm del" data-cd="${esc(c)}">削除</button></span></div>`).join('')}
+    <div class="hint" style="text-align:left;margin-top:10px">新しいカテゴリは、入力画面のカテゴリ選択の「＋ 追加」から作れます。</div></div>
+  <h2>バックアップ</h2>
   <div class="card">
     <button class="btn ghost" id="exp" style="margin-top:0">JSONを書き出す</button>
     <button class="btn ghost" id="imp">JSONを読み込む</button>
@@ -119,16 +230,33 @@ function rBook() {
   $('#chart').onclick = flip;
   $('#chart').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
   document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => delTx(b.dataset.d));
+  document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => editTx(b.dataset.e));
+  document.querySelectorAll('[data-cr]').forEach(b => b.onclick = () => renameCat(b.dataset.cr));
+  document.querySelectorAll('[data-cd]').forEach(b => b.onclick = () => delCat(b.dataset.cd));
   $('#exp').onclick = exportJSON;
   $('#imp').onclick = () => $('#file').click();
   $('#file').onchange = importJSON;
   $('#rst').onclick = () => { if (confirm('すべてのデータを削除します。元に戻せません。よろしいですか？')) { S = norm({}); save(); rBook(); toast('削除しました'); } };
 }
+function renameCat(old) {
+  const n = (prompt('新しいカテゴリ名', old) || '').trim();
+  if (!n || n === old) return;
+  if (n === DAILY || S.cats.includes(n)) return toast('同じ名前のカテゴリがあります');
+  S.cats[S.cats.indexOf(old)] = n;
+  S.wishes.forEach(w => { if (w.category === old) w.category = n; });
+  S.tx.forEach(t => { if (t.category === old) t.category = n; });
+  save(); rBook();
+}
+function delCat(c) {
+  if (S.cats.length <= 1) return toast('カテゴリは最低1つ必要です');
+  if (!confirm(`「${c}」を削除しますか？（既存の記録のカテゴリ名はそのまま残ります）`)) return;
+  S.cats = S.cats.filter(x => x !== c); save(); rBook();
+}
 function delTx(id) {
   const t = S.tx.find(x => x.id === id);
   if (!t || !confirm(`「${t.title}」を削除しますか？`)) return;
   S.tx = S.tx.filter(x => x.id !== id);
-  const w = t.wishId && S.wishes.find(x => x.id === t.wishId);
+  const w = t.wishId && !t.prepay && S.wishes.find(x => x.id === t.wishId);
   if (w) w.status = 'todo';
   save(); rBook();
 }
@@ -183,9 +311,12 @@ function importJSON(e) {
 /* ---------- 3. ほしい物リスト ---------- */
 function setWish(id, status) {
   const w = S.wishes.find(x => x.id === id); if (!w) return;
-  S.tx = S.tx.filter(t => t.wishId !== id);
+  if (status === 'resisted' && paid(w) > 0 && !confirm(`先払い済みの${yen(paid(w))}は取り消されます。よろしいですか？`)) return;
+  // 先払い分は「購入した」「戻す」では残し、「我慢した」のときだけ取り消す
+  S.tx = S.tx.filter(t => t.wishId !== id || (t.prepay && status !== 'resisted'));
   w.status = status;
-  if (status !== 'todo') S.tx.push({ id: uid(), type: status === 'bought' ? 'expense' : 'saving', title: w.title, amount: w.amount, date: today(), category: status === 'bought' ? w.category : undefined, wishId: id });
+  if (status === 'bought' && remain(w) > 0) S.tx.push({ id: uid(), type: 'expense', title: w.title, amount: remain(w), date: today(), category: w.category, wishId: id });
+  if (status === 'resisted') S.tx.push({ id: uid(), type: 'saving', title: w.title, amount: w.amount, date: today(), wishId: id });
   save(); rWish();
 }
 function rWish() {
@@ -193,17 +324,22 @@ function rWish() {
   const todo = S.wishes.filter(w => w.status === 'todo').sort((a, b) => a.month.localeCompare(b.month));
   const inRange = todo.filter(w => w.month <= target), later = todo.filter(w => w.month > target);
   const done = S.wishes.filter(w => w.status !== 'todo');
-  const item = w => `<div class="item"><div><div class="t">${esc(w.title)}</div><div class="s">${esc(w.category)}・${w.month.replace('-', '年')}月${w.status === 'bought' ? '・購入済み' : w.status === 'resisted' ? '・我慢達成' : ''}</div>
-    <div class="acts">${w.status === 'todo' ? `<button class="sm" data-s="bought" data-i="${w.id}">購入した</button><button class="sm" data-s="resisted" data-i="${w.id}">我慢した</button>` : `<button class="sm" data-s="todo" data-i="${w.id}">未購入に戻す</button>`}<button class="sm del" data-x="${w.id}">削除</button></div></div>
-    <div class="amt">${yen(w.amount)}</div></div>`;
+  const item = w => { const pd = paid(w); return `<div class="item"><div style="flex:1;min-width:0"><div class="t">${esc(w.title)}</div><div class="s">${esc(w.category)}・${w.month.replace('-', '年')}月${w.status === 'bought' ? '・購入済み' : w.status === 'resisted' ? '・我慢達成' : ''}</div>
+    ${w.status === 'todo' && pd ? `<div class="s inc">先払い ${yen(pd)} ／ 残り ${yen(remain(w))}</div><div class="bar"><i style="width:${Math.min(100, pd / w.amount * 100)}%"></i></div>` : ''}
+    <div class="acts">${w.status === 'todo' ? `<button class="sm" data-s="bought" data-i="${w.id}">購入した</button><button class="sm" data-s="resisted" data-i="${w.id}">我慢した</button>${remain(w) > 0 ? `<button class="sm" data-pp="${w.id}">先払い</button>` : ''}` : `<button class="sm" data-s="todo" data-i="${w.id}">未購入に戻す</button>`}<button class="sm" data-we="${w.id}">編集</button><button class="sm del" data-x="${w.id}">削除</button></div></div>
+    <div class="amt">${yen(w.amount)}</div></div>`; };
   const list = (h, a, cls) => a.length ? `<h2>${h}</h2><div class="card ${cls || ''}">${a.map(item).join('')}</div>` : '';
+  const pdSum = sum(inRange, paid);
   $('#p-wish').innerHTML = `
   <div class="card"><label style="margin-top:0">この月までに買いたい</label><input type="month" id="w-m" value="${target}">
-    <div class="label" style="margin-top:14px">購入に必要な合計（${inRange.length}件）</div><div class="big">${yen(sum(inRange, w => w.amount))}</div></div>
+    <div class="label" style="margin-top:14px">購入に必要な残りの合計（${inRange.length}件）</div><div class="big">${yen(sum(inRange, remain))}</div>
+    ${pdSum ? `<div class="label">先払い済み ${yen(pdSum)} を除く</div>` : ''}</div>
   ${inRange.length ? '' : '<div class="empty">この月までの未購入アイテムはありません。<br>「入力」から追加できます。</div>'}
   ${list('対象のアイテム', inRange)}${list('これ以降の予定', later, 'dim')}${list('完了', done, 'dim')}`;
   $('#w-m').onchange = e => { S.opt.wishMonth = e.target.value; save(); rWish(); };
   document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => setWish(b.dataset.i, b.dataset.s));
+  document.querySelectorAll('[data-pp]').forEach(b => b.onclick = () => prepaySheet(b.dataset.pp));
+  document.querySelectorAll('[data-we]').forEach(b => b.onclick = () => editWish(b.dataset.we));
   document.querySelectorAll('[data-x]').forEach(b => b.onclick = () => {
     const w = S.wishes.find(x => x.id === b.dataset.x);
     if (!confirm(`「${w.title}」を削除しますか？（家計簿の履歴は残ります）`)) return;
@@ -214,7 +350,8 @@ function rWish() {
 
 /* ---------- 4. Tips ---------- */
 function rTips() {
-  $('#p-tips').innerHTML = S.tips.length ? S.tips.map(t => `<div class="card"><div class="tip">${esc(t.text)}</div><div class="row" style="margin-top:10px"><span class="label">${t.date}</span><button class="sm del" data-t="${t.id}">削除</button></div></div>`).join('') : '<div class="empty">Tipsはまだありません。<br>「入力」からメモを追加できます。</div>';
+  $('#p-tips').innerHTML = S.tips.length ? S.tips.map(t => `<div class="card"><div class="tip">${esc(t.text)}</div><div class="row" style="margin-top:10px"><span class="label">${t.date}</span><span class="acts" style="margin:0"><button class="sm" data-te="${t.id}">編集</button><button class="sm del" data-t="${t.id}">削除</button></span></div></div>`).join('') : '<div class="empty">Tipsはまだありません。<br>「入力」からメモを追加できます。</div>';
+  document.querySelectorAll('[data-te]').forEach(b => b.onclick = () => editTip(b.dataset.te));
   document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { if (confirm('このTipsを削除しますか？')) { S.tips = S.tips.filter(x => x.id !== b.dataset.t); save(); rTips(); } });
 }
 
