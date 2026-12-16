@@ -14,7 +14,7 @@ function load() {
   return norm({});
 }
 function norm(d) {
-  return { tx: d.tx || [], wishes: d.wishes || [], tips: d.tips || [], opt: Object.assign({ incSave: false, wishMonth: '' }, d.opt) };
+  return { tx: d.tx || [], wishes: d.wishes || [], tips: d.tips || [], opt: Object.assign({ wishMonth: '' }, d.opt) };
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('保存できませんでした'); } }
 
@@ -33,9 +33,9 @@ let tt;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 1800); }
 
 /* ---------- 集計（所持金の計算基準はここだけ） ---------- */
-// 所持金 = 収入合計 − 支出合計（＋ 設定で「我慢貯金を含める」がONの場合は我慢貯金も加算）
+// 所持金 = 収入合計 − 支出合計（我慢貯金は別枠で記録するだけで、所持金には加算しない）
 const total = type => sum(S.tx.filter(t => t.type === type), t => t.amount);
-const balance = () => total('income') - total('expense') + (S.opt.incSave ? total('saving') : 0);
+const balance = () => total('income') - total('expense');
 
 /* ---------- ナビゲーション ---------- */
 let page = 'input';
@@ -98,7 +98,7 @@ function rBook() {
   const sorted = [...S.tx].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id));
   $('#p-book').innerHTML = `
   <div class="card"><div class="label">現在の所持金</div><div class="big">${yen(balance())}</div>
-    <div class="label">収入 ${yen(total('income'))} − 支出 ${yen(total('expense'))}${S.opt.incSave ? ' ＋ 我慢貯金' : ''}</div></div>
+    <div class="label">収入 ${yen(total('income'))} − 支出 ${yen(total('expense'))}</div></div>
   <div class="card"><div class="label">我慢貯金の累計</div><div class="big inc">${yen(total('saving'))}</div></div>
   <div class="card">
     <div class="nav"><button id="pm" aria-label="前の月">‹</button><strong>${cm.slice(0, 4)}年${+cm.slice(5)}月</strong><button id="nm" aria-label="次の月">›</button></div>
@@ -109,8 +109,7 @@ function rBook() {
     <div style="text-align:right"><div class="amt ${t.type === 'income' ? 'inc' : t.type === 'saving' ? 'sav' : ''}">${t.type === 'expense' ? '−' : '＋'}${yen(t.amount)}</div><button class="sm del" data-d="${t.id}" style="margin-top:4px">削除</button></div></div>`).join('') : '<div class="empty">まだ記録がありません。<br>「入力」から追加できます。</div>'}</div>
   <h2>設定・バックアップ</h2>
   <div class="card">
-    <div class="row"><span>我慢貯金を所持金に含める</span><input type="checkbox" id="o-inc" ${S.opt.incSave ? 'checked' : ''} style="width:auto;transform:scale(1.3)"></div>
-    <button class="btn ghost" id="exp">JSONを書き出す</button>
+    <button class="btn ghost" id="exp" style="margin-top:0">JSONを書き出す</button>
     <button class="btn ghost" id="imp">JSONを読み込む</button>
     <input type="file" id="file" accept="application/json,.json" hidden>
     <button class="btn ghost" id="rst" style="color:var(--warn)">すべてのデータを削除</button></div>`;
@@ -120,7 +119,6 @@ function rBook() {
   $('#chart').onclick = flip;
   $('#chart').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
   document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => delTx(b.dataset.d));
-  $('#o-inc').onchange = e => { S.opt.incSave = e.target.checked; save(); rBook(); };
   $('#exp').onclick = exportJSON;
   $('#imp').onclick = () => $('#file').click();
   $('#file').onchange = importJSON;
