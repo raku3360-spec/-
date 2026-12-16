@@ -54,37 +54,13 @@ function render() { ({ input: rInput, book: rBook, wish: rWish, tips: rTips })[p
 
 /* ---------- カテゴリ選択（Notion風：その場で追加） ---------- */
 function catHTML(id, val) {
-  return `<div class="chips cat" id="${id}" data-v="${esc(val)}">${S.cats.map(c => `<button type="button" class="chip${c === val ? ' on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}<button type="button" class="chip add" data-add>＋ 追加</button><button type="button" class="chip add" data-del>－ 削除</button></div>`;
+  return `<div class="chips cat" id="${id}" data-v="${esc(val)}">${S.cats.map(c => `<button type="button" class="chip${c === val ? ' on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div><div class="hint" style="text-align:left">カテゴリの追加・変更は右上の設定から</div>`;
 }
 function wireCat(root) {
   root.querySelectorAll('.cat').forEach(box => {
-    const redraw = v => { box.outerHTML = catHTML(box.id, v); wireCat(root); };
     box.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
-      if (b.hasAttribute('data-del')) { const on = box.classList.toggle('deleting'); b.textContent = on ? '完了' : '－ 削除'; return; }
-      if (b.hasAttribute('data-add')) {
-        const i = document.createElement('input');
-        i.className = 'newcat'; i.placeholder = 'カテゴリ名'; i.maxLength = 20;
-        b.replaceWith(i); i.focus();
-        const v0 = box.dataset.v;
-        const done = () => {
-          i.onblur = null;
-          const n = i.value.trim();
-          if (n && !S.cats.includes(n)) { S.cats.push(n); save(); }
-          redraw(n || v0);
-        };
-        i.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); done(); } };
-        i.onblur = done;
-        return;
-      }
-      const c = b.dataset.c;
-      if (box.classList.contains('deleting')) {
-        if (S.cats.length <= 1) return toast('カテゴリは最低1つ必要です');
-        if (!confirm(`「${c}」を削除しますか？（既存の記録のカテゴリ名はそのまま残ります）`)) return;
-        S.cats = S.cats.filter(x => x !== c); save();
-        return redraw(box.dataset.v === c ? S.cats[0] : box.dataset.v);
-      }
-      box.dataset.v = c;
+      box.dataset.v = b.dataset.c;
       box.querySelectorAll('[data-c]').forEach(x => x.classList.toggle('on', x === b));
     };
   });
@@ -219,16 +195,7 @@ function rBook() {
     <div class="hint">グラフをタップで${mode === 'bar' ? 'カテゴリ別' : '月の収支'}に切り替え</div></div>
   <h2>履歴</h2>
   <div class="card">${sorted.length ? sorted.map(t => `<div class="item"><div><div class="t">${esc(t.title)}</div><div class="s">${t.date}${t.category ? '・' + esc(t.category) : ''}${t.type === 'saving' ? '・我慢貯金' : ''}</div></div>
-    <div style="text-align:right"><div class="amt ${t.type === 'income' ? 'inc' : t.type === 'saving' ? 'sav' : ''}">${t.type === 'expense' ? '−' : '＋'}${yen(t.amount)}</div><div class="acts" style="justify-content:flex-end;margin-top:4px"><button class="sm" data-e="${t.id}">編集</button><button class="sm del" data-d="${t.id}">削除</button></div></div></div>`).join('') : '<div class="empty">まだ記録がありません。<br>「入力」から追加できます。</div>'}</div>
-  <h2>カテゴリ</h2>
-  <div class="card">${S.cats.map(c => `<div class="item" style="align-items:center"><span class="t">${esc(c)}</span><span class="acts" style="margin:0"><button class="sm" data-cr="${esc(c)}">名前変更</button><button class="sm del" data-cd="${esc(c)}">削除</button></span></div>`).join('')}
-    <div class="hint" style="text-align:left;margin-top:10px">新しいカテゴリは、入力画面のカテゴリ選択の「＋ 追加」から作れます。</div></div>
-  <h2>バックアップ</h2>
-  <div class="card">
-    <button class="btn ghost" id="exp" style="margin-top:0">JSONを書き出す</button>
-    <button class="btn ghost" id="imp">JSONを読み込む</button>
-    <input type="file" id="file" accept="application/json,.json" hidden>
-    <button class="btn ghost" id="rst" style="color:var(--warn)">すべてのデータを削除</button></div>`;
+    <div style="text-align:right"><div class="amt ${t.type === 'income' ? 'inc' : t.type === 'saving' ? 'sav' : ''}">${t.type === 'expense' ? '−' : '＋'}${yen(t.amount)}</div><div class="acts" style="justify-content:flex-end;margin-top:4px"><button class="sm" data-e="${t.id}">編集</button><button class="sm del" data-d="${t.id}">削除</button></div></div></div>`).join('') : '<div class="empty">まだ記録がありません。<br>「入力」から追加できます。</div>'}</div>`;
   $('#pm').onclick = () => { cm = addMonth(cm, -1); rBook(); };
   $('#nm').onclick = () => { cm = addMonth(cm, 1); rBook(); };
   const flip = () => { mode = mode === 'bar' ? 'pie' : 'bar'; rBook(); };
@@ -236,26 +203,20 @@ function rBook() {
   $('#chart').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
   document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => delTx(b.dataset.d));
   document.querySelectorAll('[data-e]').forEach(b => b.onclick = () => editTx(b.dataset.e));
-  document.querySelectorAll('[data-cr]').forEach(b => b.onclick = () => renameCat(b.dataset.cr));
-  document.querySelectorAll('[data-cd]').forEach(b => b.onclick = () => delCat(b.dataset.cd));
-  $('#exp').onclick = exportJSON;
-  $('#imp').onclick = () => $('#file').click();
-  $('#file').onchange = importJSON;
-  $('#rst').onclick = () => { if (confirm('すべてのデータを削除します。元に戻せません。よろしいですか？')) { S = norm({}); save(); rBook(); toast('削除しました'); } };
 }
 function renameCat(old) {
   const n = (prompt('新しいカテゴリ名', old) || '').trim();
-  if (!n || n === old) return;
-  if (n === DAILY || S.cats.includes(n)) return toast('同じ名前のカテゴリがあります');
+  if (!n || n === old) return false;
+  if (n === DAILY || S.cats.includes(n)) { toast('同じ名前のカテゴリがあります'); return false; }
   S.cats[S.cats.indexOf(old)] = n;
   S.wishes.forEach(w => { if (w.category === old) w.category = n; });
   S.tx.forEach(t => { if (t.category === old) t.category = n; });
-  save(); rBook();
+  save(); return true;
 }
 function delCat(c) {
-  if (S.cats.length <= 1) return toast('カテゴリは最低1つ必要です');
-  if (!confirm(`「${c}」を削除しますか？（既存の記録のカテゴリ名はそのまま残ります）`)) return;
-  S.cats = S.cats.filter(x => x !== c); save(); rBook();
+  if (S.cats.length <= 1) { toast('カテゴリは最低1つ必要です'); return false; }
+  if (!confirm(`「${c}」を削除しますか？（既存の記録のカテゴリ名はそのまま残ります）`)) return false;
+  S.cats = S.cats.filter(x => x !== c); save(); return true;
 }
 function delTx(id) {
   const t = S.tx.find(x => x.id === id);
@@ -307,7 +268,7 @@ function importJSON(e) {
       const d = JSON.parse(r.result);
       if (!Array.isArray(d.tx) || !Array.isArray(d.wishes) || !Array.isArray(d.tips)) throw 0;
       if (!confirm('現在のデータを読み込んだデータで置き換えます。よろしいですか？')) return;
-      S = norm(d); save(); rBook(); toast('読み込みました');
+      S = norm(d); save(); closeSheet(); render(); toast('読み込みました');
     } catch (x) { toast('このファイルは読み込めません'); }
   };
   r.readAsText(f); e.target.value = '';
@@ -359,6 +320,46 @@ function rTips() {
   document.querySelectorAll('[data-te]').forEach(b => b.onclick = () => editTip(b.dataset.te));
   document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { if (confirm('このTipsを削除しますか？')) { S.tips = S.tips.filter(x => x.id !== b.dataset.t); save(); rTips(); } });
 }
+
+/* ---------- 設定（カテゴリ編集・バックアップ） ---------- */
+function openSettings() {
+  closeSheet();
+  let changed = false;
+  const o = document.createElement('div'); o.className = 'ov'; o.id = 'ov';
+  document.body.appendChild(o);
+  const close = () => { closeSheet(); if (changed) render(); };
+  o.onclick = e => { if (e.target === o) close(); };
+  const draw = () => {
+    const y = o.firstElementChild ? o.firstElementChild.scrollTop : 0;
+    o.innerHTML = `<div class="sheet" role="dialog" aria-label="設定"><div class="row"><strong style="font-size:18px">設定</strong><button class="sm" id="s-x">閉じる</button></div>
+    <h2>カテゴリ</h2>
+    <div class="card">${S.cats.map(c => `<div class="item" style="align-items:center"><span class="t">${esc(c)}</span><span class="acts" style="margin:0"><button class="sm" data-cr="${esc(c)}">名前変更</button><button class="sm del" data-cd="${esc(c)}">削除</button></span></div>`).join('')}
+      <div class="row" style="margin-top:14px"><input id="nc" maxlength="20" placeholder="新しいカテゴリ名"><button class="sm" id="nc-add" style="flex:none;padding:10px 16px">追加</button></div></div>
+    <div class="label">ほしい物を選ばない支出は、自動で「${DAILY}」になります。</div>
+    <h2>バックアップ</h2>
+    <div class="card"><button class="btn ghost" id="exp" style="margin-top:0">JSONを書き出す</button>
+      <button class="btn ghost" id="imp">JSONを読み込む</button><input type="file" id="file" accept="application/json,.json" hidden>
+      <button class="btn ghost" id="rst" style="color:var(--warn)">すべてのデータを削除</button></div></div>`;
+    o.firstElementChild.scrollTop = y;
+    $('#s-x').onclick = close;
+    const add = () => {
+      const n = $('#nc').value.trim();
+      if (!n) return;
+      if (n === DAILY || S.cats.includes(n)) return toast('同じ名前のカテゴリがあります');
+      S.cats.push(n); save(); changed = true; draw();
+    };
+    $('#nc-add').onclick = add;
+    $('#nc').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+    o.querySelectorAll('[data-cr]').forEach(b => b.onclick = () => { if (renameCat(b.dataset.cr)) { changed = true; draw(); } });
+    o.querySelectorAll('[data-cd]').forEach(b => b.onclick = () => { if (delCat(b.dataset.cd)) { changed = true; draw(); } });
+    $('#exp').onclick = exportJSON;
+    $('#imp').onclick = () => $('#file').click();
+    $('#file').onchange = importJSON;
+    $('#rst').onclick = () => { if (confirm('すべてのデータを削除します。元に戻せません。よろしいですか？')) { S = norm({}); save(); closeSheet(); render(); toast('削除しました'); } };
+  };
+  draw();
+}
+$('#gear').onclick = openSettings;
 
 /* ---------- 起動 ---------- */
 show('input');
